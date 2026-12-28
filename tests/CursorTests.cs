@@ -35,7 +35,11 @@ static class CursorTests
                     loaded++;
                 }
             Console.WriteLine("PASS Windows loaded all " + loaded + " cursor assets");
-            if (args.Length > 0) CheckRegistry(Path.Combine(directory, "wand"), Path.Combine(directory, "catnip"));
+            if (args.Length > 0)
+            {
+                CheckRegistry(Path.Combine(directory, "wand"), Path.Combine(directory, "catnip"));
+                CheckSystemTextCursor(directory);
+            }
             return 0;
         }
         catch (Exception exception)
@@ -44,6 +48,37 @@ static class CursorTests
             return 1;
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    private static void CheckSystemTextCursor(string directory)
+    {
+        string path = @"Software\ThreeCats.TextCursorTests-" + Guid.NewGuid().ToString("N");
+        using (var key = Registry.CurrentUser.CreateSubKey(path))
+        try
+        {
+            foreach (string original in new[] { null, "", @"%SystemRoot%\cursors\custom-text.cur" })
+            {
+                key.DeleteValue("IBeam", false);
+                RegistryValueKind kind = string.IsNullOrEmpty(original) ? RegistryValueKind.String : RegistryValueKind.ExpandString;
+                if (original != null) key.SetValue("IBeam", original, kind);
+                int reloads = 0;
+                var scheme = new CursorScheme(path, delegate
+                {
+                    reloads++;
+                    object actual = key.GetValue("IBeam", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    if (!object.Equals(actual, original) || (original != null && key.GetValueKind("IBeam") != kind))
+                        throw new Exception("Applying a theme changed the system text cursor.");
+                }, delegate { });
+                foreach (string theme in new[] { "wand", "treat", "catnip" })
+                {
+                    scheme.Apply(Path.Combine(directory, theme));
+                    scheme.Restore();
+                }
+                if (reloads != 6) throw new Exception("Missing system text cursor reload checks.");
+            }
+            Console.WriteLine("PASS all themes use the system text cursor with missing, empty and custom settings");
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(path); }
     }
 
     private static void CheckRegistry(string first, string second)

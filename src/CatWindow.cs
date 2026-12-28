@@ -1,0 +1,195 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Windows.Forms;
+
+namespace ThreeCats
+{
+    public class CatWindow : Form
+    {
+        private readonly SpriteRenderer renderer = new SpriteRenderer();
+        private double lookX;
+        private double lookY;
+        private static readonly Random blinkRandom = new Random();
+        private double nextBlink;
+        private double patStart = double.NegativeInfinity;
+        private int idleFrameWidth;
+        public int CatId { get; private set; }
+        internal void SetScarf(bool worn)
+        {
+            if (renderer.WearScarf == worn) return;
+            renderer.WearScarf = worn;
+            idleFrameWidth = 0;
+        }
+        internal event Action ScreenChanged;
+
+        public CatWindow(int catId)
+        {
+            CatId = catId;
+            nextBlink = 2 + catId * 1.5 + blinkRandom.NextDouble();
+            Text = Program.AppName;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.Manual;
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var parameters = base.CreateParams;
+                parameters.ExStyle |= 0x80000 | 0x80 | 0x08000000;
+                return parameters;
+            }
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x21) { message.Result = new IntPtr(3); return; }
+            base.WndProc(ref message);
+            if (message.Msg == 0x02E0 && ScreenChanged != null) ScreenChanged();
+        }
+
+        internal void Place(Point foot, int groupWidth, bool daily = false, bool lifted = false)
+        {
+            bool expanded = daily || lifted;
+            Size frameSize = expanded ? DailyRenderer.FrameSize(groupWidth) : SpriteRenderer.CatFrameSize(groupWidth);
+            Point offset = expanded ? DailyRenderer.FootOffset(groupWidth) : SpriteRenderer.CatFootOffset(groupWidth);
+            var position = new Point(foot.X - offset.X, foot.Y - offset.Y);
+            if (Size != frameSize) Size = frameSize;
+            if (Location != position) Location = position;
+        }
+
+        internal void Pat(double time)
+        {
+            if (time - patStart < .38) return;
+            patStart = time;
+            nextBlink = time + 4 + blinkRandom.NextDouble() * 6;
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            idleFrameWidth = 0;
+            base.OnVisibleChanged(e);
+        }
+
+        internal void Animate(Point cursor, int groupWidth, double elapsed, double musicMix, double energy, double time,
+            DailyRoutine routine = null, DailyRenderer dailyRenderer = null, LiftRenderer liftRenderer = null, bool animationsEnabled = true)
+        {
+            if (!Visible) return;
+            bool daily = routine != null && routine.ActiveCat == CatId;
+            Size idleSize = SpriteRenderer.CatFrameSize(groupWidth);
+            Point idleOffset = SpriteRenderer.CatFootOffset(groupWidth);
+            Point offset = daily ? DailyRenderer.FootOffset(groupWidth) : idleOffset;
+            double desiredX = Math.Max(-1, Math.Min(1, (cursor.X - Left - offset.X) / Math.Max(160, groupWidth * 0.55)));
+            double headY = Top + offset.Y - idleOffset.Y + idleSize.Height * 0.29;
+            double desiredY = Math.Max(-1, Math.Min(1, (cursor.Y - headY) / Math.Max(130, idleSize.Height * 0.8)));
+            if (lookX != desiredX || lookY != desiredY) idleFrameWidth = 0;
+            double follow = 1 - Math.Exp(-elapsed * 8);
+            lookX += (desiredX - lookX) * follow;
+            lookY += (desiredY - lookY) * follow;
+            if (Math.Abs(desiredX - lookX) < .0005) lookX = desiredX;
+            if (Math.Abs(desiredY - lookY) < .0005) lookY = desiredY;
+            if (daily || liftRenderer != null) patStart = double.NegativeInfinity;
+            double sincePat = time - patStart;
+            double pat = Math.Max(0, Math.Min(1, Math.Min(sincePat / .12, (.38 - sincePat) / .19)));
+            double blink = time - nextBlink;
+            if (blink >= .26) nextBlink = time + 4 + blinkRandom.NextDouble() * 6;
+            double lids = animationsEnabled ? Math.Max(0, Math.Min(1, Math.Min(blink / .09, (.26 - blink) / .13))) : 0;
+            lids = Math.Max(lids, pat);
+
+            // A layered window retains its last bitmap until the pose or size changes.
+            bool still = !daily && liftRenderer == null && musicMix == 0 && lids == 0
+                && lookX == desiredX && lookY == desiredY;
+            if (still && idleFrameWidth == groupWidth) return;
+            idleFrameWidth = still ? groupWidth : 0;
+            Bitmap frame;
+            if (liftRenderer != null) frame = liftRenderer.Render(CatId, groupWidth, renderer.WearScarf);
+            else if (daily) frame = dailyRenderer.Render(renderer, CatId, groupWidth, lookX, lookY, musicMix, energy, time, routine);
+            else frame = renderer.RenderCat(CatId, groupWidth, lookX, lookY, musicMix, energy, time,
+                lids, animationsEnabled ? pat : 0);
+            Native.Present(Handle, frame, Location);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) renderer.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class QueuePreview : Form
+    {
+        private readonly SpriteRenderer renderer = new SpriteRenderer();
+        private Bitmap emptyFrame;
+        private int emptyWidth;
+
+        internal void SetScarf(bool worn)
+        {
+            if (renderer.WearScarf == worn) return;
+            renderer.WearScarf = worn;
+            emptyWidth = 0;
+        }
+
+        internal QueuePreview()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.Manual;
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var parameters = base.CreateParams;
+                parameters.ExStyle |= 0x80000 | 0x80 | 0x08000000 | 0x20;
+                return parameters;
+            }
+        }
+
+        internal void ShowTarget(CatLayout layout, int catId, bool ready, double musicMix, double energy, double time)
+        {
+            if (!ready && layout.Queue.Count > 0) { Hide(); return; }
+            Bitmap frame;
+            Point foot = ready ? layout.TailPosition : layout.Anchor;
+            if (ready)
+                frame = renderer.RenderCat(catId, layout.Width, 0, 0, musicMix, energy, time);
+            else
+            {
+                if (emptyFrame == null || emptyWidth != layout.Width)
+                {
+                    if (emptyFrame != null) emptyFrame.Dispose();
+                    Size size = SpriteRenderer.CatFrameSize(layout.Width);
+                    emptyFrame = new Bitmap(size.Width + layout.Spacing * 2, size.Height, PixelFormat.Format32bppPArgb);
+                    using (var graphics = Graphics.FromImage(emptyFrame))
+                        for (int id = 0; id < 3; id++)
+                            graphics.DrawImageUnscaled(renderer.RenderCat(id, layout.Width, 0, 0, 0, 0, 0), id * layout.Spacing, 0);
+                    emptyWidth = layout.Width;
+                }
+                frame = emptyFrame;
+            }
+            Point offset = SpriteRenderer.CatFootOffset(layout.Width);
+            Size = frame.Size;
+            Location = new Point(foot.X - offset.X, foot.Y - offset.Y);
+            if (!Visible) Show();
+            Native.Present(Handle, frame, Location, ready ? (byte)120 : (byte)55);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                renderer.Dispose();
+                if (emptyFrame != null) emptyFrame.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}
