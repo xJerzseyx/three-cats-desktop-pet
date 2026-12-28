@@ -14,6 +14,7 @@ namespace ThreeCats
         private double nextBlink;
         private double patStart = double.NegativeInfinity;
         private int idleFrameWidth;
+        private Costume idleCostume;
         public int CatId { get; private set; }
         internal void SetScarf(bool worn)
         {
@@ -53,12 +54,14 @@ namespace ThreeCats
             if (message.Msg == 0x02E0 && ScreenChanged != null) ScreenChanged();
         }
 
-        internal void Place(Point foot, int groupWidth, bool daily = false, bool lifted = false)
+        internal void Place(Point foot, int groupWidth, bool expanded, Costume costume)
         {
-            bool expanded = daily || lifted;
             Size frameSize = expanded ? DailyRenderer.FrameSize(groupWidth) : SpriteRenderer.CatFrameSize(groupWidth);
             Point offset = expanded ? DailyRenderer.FootOffset(groupWidth) : SpriteRenderer.CatFootOffset(groupWidth);
-            var position = new Point(foot.X - offset.X, foot.Y - offset.Y);
+            int padding = CostumeRenderer.Padding(groupWidth, costume);
+            frameSize.Width += padding * 2;
+            frameSize.Height += padding * 2;
+            var position = new Point(foot.X - offset.X - padding, foot.Y - offset.Y - padding);
             if (Size != frameSize) Size = frameSize;
             if (Location != position) Location = position;
         }
@@ -77,13 +80,17 @@ namespace ThreeCats
         }
 
         internal void Animate(Point cursor, int groupWidth, double elapsed, double musicMix, double energy, double time,
-            DailyRoutine routine = null, DailyRenderer dailyRenderer = null, LiftRenderer liftRenderer = null, bool animationsEnabled = true)
+            DailyRoutine routine, DailyRenderer dailyRenderer, LiftRenderer liftRenderer,
+            SpineDragon spineDragon, SpineDragonRenderer spineDragonRenderer, Costume costume, CostumeRenderer costumeRenderer, bool animationsEnabled)
         {
             if (!Visible) return;
-            bool daily = routine != null && routine.ActiveCat == CatId;
+            bool daily = routine.ActiveCat == CatId;
+            bool dragon = spineDragon.ActiveCat == CatId;
             Size idleSize = SpriteRenderer.CatFrameSize(groupWidth);
             Point idleOffset = SpriteRenderer.CatFootOffset(groupWidth);
-            Point offset = daily ? DailyRenderer.FootOffset(groupWidth) : idleOffset;
+            Point offset = daily || dragon || liftRenderer != null ? DailyRenderer.FootOffset(groupWidth) : idleOffset;
+            int padding = CostumeRenderer.Padding(groupWidth, costume);
+            offset.Offset(padding, padding);
             double desiredX = Math.Max(-1, Math.Min(1, (cursor.X - Left - offset.X) / Math.Max(160, groupWidth * 0.55)));
             double headY = Top + offset.Y - idleOffset.Y + idleSize.Height * 0.29;
             double desiredY = Math.Max(-1, Math.Min(1, (cursor.Y - headY) / Math.Max(130, idleSize.Height * 0.8)));
@@ -93,7 +100,7 @@ namespace ThreeCats
             lookY += (desiredY - lookY) * follow;
             if (Math.Abs(desiredX - lookX) < .0005) lookX = desiredX;
             if (Math.Abs(desiredY - lookY) < .0005) lookY = desiredY;
-            if (daily || liftRenderer != null) patStart = double.NegativeInfinity;
+            if (daily || dragon || liftRenderer != null) patStart = double.NegativeInfinity;
             double sincePat = time - patStart;
             double pat = Math.Max(0, Math.Min(1, Math.Min(sincePat / .12, (.38 - sincePat) / .19)));
             double blink = time - nextBlink;
@@ -102,15 +109,30 @@ namespace ThreeCats
             lids = Math.Max(lids, pat);
 
             // A layered window retains its last bitmap until the pose or size changes.
-            bool still = !daily && liftRenderer == null && musicMix == 0 && lids == 0
+            bool still = !daily && !dragon && liftRenderer == null && musicMix == 0 && lids == 0
                 && lookX == desiredX && lookY == desiredY;
-            if (still && idleFrameWidth == groupWidth) return;
+            if (still && idleFrameWidth == groupWidth && idleCostume == costume) return;
+            idleCostume = costume;
             idleFrameWidth = still ? groupWidth : 0;
+            double tilt = animationsEnabled ? pat : 0;
             Bitmap frame;
             if (liftRenderer != null) frame = liftRenderer.Render(CatId, groupWidth, renderer.WearScarf);
             else if (daily) frame = dailyRenderer.Render(renderer, CatId, groupWidth, lookX, lookY, musicMix, energy, time, routine);
-            else frame = renderer.RenderCat(CatId, groupWidth, lookX, lookY, musicMix, energy, time,
-                lids, animationsEnabled ? pat : 0);
+            else if (dragon)
+            {
+                Bitmap idle = spineDragon.Recovery > 0
+                    ? renderer.RenderCat(CatId, groupWidth, lookX, lookY, musicMix, energy, time) : null;
+                frame = spineDragonRenderer.Render(CatId, groupWidth, spineDragon, idle, renderer.WearScarf);
+            }
+            else frame = renderer.RenderCat(CatId, groupWidth, lookX, lookY, musicMix, energy, time, lids, tilt);
+            if (costume != Costume.None)
+            {
+                CostumePose pose = SpriteRenderer.GetCostumePose(CatId, groupWidth, lookX, lookY, musicMix, energy, time, tilt);
+                if (liftRenderer != null) pose = liftRenderer.GetCostumePose(CatId, groupWidth);
+                else if (daily) pose = dailyRenderer.GetCostumePose(CatId, groupWidth, routine, pose);
+                else if (dragon) pose = spineDragonRenderer.GetCostumePose(CatId, groupWidth, spineDragon, pose);
+                frame = costumeRenderer.Render(CatId, frame, groupWidth, costume, pose, renderer.WearScarf);
+            }
             Native.Present(Handle, frame, Location);
         }
 
