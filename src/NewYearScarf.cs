@@ -105,6 +105,17 @@ namespace ThreeCats
             g.Restore(saved);
         }
 
+        internal static void DrawDragon(Graphics g, CostumePose pose)
+        {
+            var saved = g.Save();
+            g.TranslateTransform(pose.Scarf.X, pose.Scarf.Y);
+            g.RotateTransform(pose.Angle);
+            // The pose already moves the anchor. Keep the embroidered character readable.
+            g.ScaleTransform(pose.Scale, pose.Scale);
+            Draw(g, scarf.Value, 0, -8, 95, 65, 0);
+            g.Restore(saved);
+        }
+
         static void DrawPoses(Graphics g, Bitmap scarf)
         {
             for (int i = 0; i < 24; i++)

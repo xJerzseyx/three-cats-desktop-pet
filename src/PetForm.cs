@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -16,6 +18,12 @@ namespace ThreeCats
         private readonly CatLayout layout;
         private readonly DailyRoutine daily;
         private readonly DailyRenderer dailyRenderer;
+        private readonly SpineDragon spineDragon;
+        private readonly SpineDragonRenderer spineDragonRenderer = new SpineDragonRenderer();
+        private readonly CostumeRenderer costumeRenderer = new CostumeRenderer();
+        private readonly GreetingWindow greeting = new GreetingWindow();
+        private readonly Func<DateTime> localDate;
+        private readonly HashSet<string> seenGreetingDates;
         private readonly LiftRenderer liftRenderer = new LiftRenderer();
         private readonly BowlWindow bowl = new BowlWindow();
         private readonly QueuePreview preview = new QueuePreview();
@@ -38,6 +46,8 @@ namespace ThreeCats
         private double nextStatus;
         private bool animationsEnabled;
         private CatDrag drag;
+        private CelebrationDay celebration;
+        private DateTime currentDate;
         private bool saveWarningShown;
         private static readonly string[] routineNames = { "", "伸懒腰", "打滚", "喝水", "吃饭" };
         internal static readonly uint ShowMessage = Native.RegisterWindowMessage("ThreeCatsDesktop.Show.v1");
@@ -47,6 +57,8 @@ namespace ThreeCats
             internal CatWindow Window;
             internal Point Origin;
             internal CatLayout Snapshot;
+            internal Point CatOrigin;
+            internal bool HasTemporaryOrigin;
             internal bool InterruptedRoutine;
             internal bool Group;
             internal bool Started;
@@ -55,12 +67,17 @@ namespace ThreeCats
 
         public PetForm(string configPath) : this(configPath, new Random()) { }
 
-        internal PetForm(string configPath, Random random) : base(0)
+        internal PetForm(string configPath, Random random) : this(configPath, random, () => DateTime.Today) { }
+
+        internal PetForm(string configPath, Random random, Func<DateTime> localDate) : base(0)
         {
             daily = new DailyRoutine(random);
             dailyRenderer = new DailyRenderer();
+            spineDragon = new SpineDragon(random);
             settingsPath = configPath;
             settings = Settings.Load(configPath);
+            this.localDate = localDate;
+            seenGreetingDates = new HashSet<string>(settings.SeenGreetingDates ?? new string[0], StringComparer.Ordinal);
             audio.Selected = PlayerNames.Parse(settings.Players);
             var area = Screen.PrimaryScreen.WorkingArea;
             var legacyLocation = settings.X == int.MinValue || settings.Y == int.MinValue
@@ -73,11 +90,12 @@ namespace ThreeCats
             foreach (var cat in cats)
             {
                 cat.MouseDown += CatMouseDown;
+                cat.MouseEnter += CatMouseEnter;
                 cat.MouseMove += CatMouseMove;
                 cat.MouseUp += CatMouseUp;
                 cat.MouseCaptureChanged += CatCaptureChanged;
                 cat.MouseWheel += CatMouseWheel;
-                cat.ScreenChanged += delegate { CancelDrag(); StopRoutine(); FitToScreen(); };
+                cat.ScreenChanged += delegate { CancelDrag(); StopActions(); FitToScreen(); };
             }
             FitToScreen();
             status = new ToolStripMenuItem("正在检测音乐…") { Enabled = false };
@@ -87,7 +105,7 @@ namespace ThreeCats
             menu.Items.Add(visibility);
             menu.Items.Add(tryScarf);
             tryScarf.Click += delegate { DressErwan(tryScarf.Checked); };
-            UpdateScarf(DateTime.Today);
+            UpdateScarf(localDate().Date);
             var sizes = new ToolStripMenuItem("调整大小");
             foreach (int percent in new[] { 50, 75, 100, 125, 150, 200 })
             {
@@ -111,7 +129,7 @@ namespace ThreeCats
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("拖单猫 · Shift 拖队伍 · 滚轮缩放", null, delegate { }) .Enabled = false;
             menu.Items.Add("退出程序", null, delegate { Close(); });
-            menu.Opening += delegate { CancelDrag(); UpdateScarf(DateTime.Today); };
+            menu.Opening += delegate { CancelDrag(); UpdateScarf(localDate().Date); };
             menu.Opened += RaiseMenu;
             foreach (var item in menu.Items.OfType<ToolStripDropDownItem>().Where(item => item.HasDropDownItems))
                 item.DropDown.Opened += RaiseMenu;
@@ -187,20 +205,19 @@ namespace ThreeCats
             // Hidden pets sleep. Reshowing refreshes the selected audio sessions.
             if (!Visible) return;
             if (drag != null && (Native.GetAsyncKeyState(0x1b) & 0x8000) != 0) CancelDrag();
+            bool menusClosed = !menu.Visible && !OwnedForms.Any(form => form.Visible);
+            UpdateCelebration(now, menusClosed && drag == null);
             motion.Update(audio.ReadPeak(), elapsed);
             musicMix += ((motion.Playing ? 1 : 0) - musicMix) * (1 - Math.Exp(-elapsed * 9));
             if (!motion.Playing && musicMix < .0001) musicMix = 0;
-            if (now > nextStatus)
-            {
-                animationsEnabled = Native.ClientAnimationsEnabled();
-                UpdateScarf(DateTime.Today);
-            }
-            daily.Update(elapsed, layout, GetBowlPosition(), drag == null && !menu.Visible && !OwnedForms.Any(form => form.Visible));
+            if (now > nextStatus) animationsEnabled = Native.ClientAnimationsEnabled();
+            spineDragon.Advance(elapsed);
+            daily.Update(elapsed, layout, GetBowlPosition(), spineDragon.ActiveCat < 0 && drag == null && menusClosed);
             var cursor = Cursor.Position;
             ApplyLayout();
             foreach (var cat in cats)
                 cat.Animate(cursor, layout.Width, elapsed, musicMix, motion.Energy, now, daily, dailyRenderer,
-                    IsLifted(cat) ? liftRenderer : null, animationsEnabled);
+                    IsLifted(cat) ? liftRenderer : null, spineDragon, spineDragonRenderer, celebration.Costume, costumeRenderer, animationsEnabled);
             if (daily.BowlVisible)
             {
                 bowl.ShowMeal(daily.Kind, daily.BowlPosition, layout.Width);
@@ -209,15 +226,24 @@ namespace ThreeCats
             else bowl.Hide();
             if (drag != null && drag.Started && !drag.Group)
                 preview.ShowTarget(layout, drag.Window.CatId, drag.CanReturn, musicMix, motion.Energy, now);
+            if (greeting.IsPlaying)
+            {
+                var queue = layout.Queue;
+                int centerCat = queue.Count == 0 ? 0 : queue[queue.Count / 2];
+                greeting.Present(now, BoundsAt(layout.PositionOf(centerCat)));
+            }
             if (now > nextStatus)
             {
                 status.Text = !audio.Available ? (audio.Error ?? "等待音频设备") : motion.Playing ? "音乐播放中 · 同步摇摆" : "等待音乐 · 头部跟随鼠标";
                 if (daily.ActiveCat >= 0) status.Text = "猫咪日常 · " + routineNames[(int)daily.Kind];
-                if (!menu.Visible && !OwnedForms.Any(form => form.Visible))
+                if (menusClosed)
                 {
                     if (bowl.Visible) Native.SetWindowPos(bowl.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
                     foreach (var cat in cats) Native.SetWindowPos(cat.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+                    if (spineDragon.ActiveCat >= 0)
+                        Native.SetWindowPos(cats[spineDragon.ActiveCat].Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
                     if (preview.Visible) Native.SetWindowPos(preview.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+                    if (greeting.Visible) Native.SetWindowPos(greeting.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
                 }
                 nextStatus = now + 1;
             }
@@ -228,6 +254,8 @@ namespace ThreeCats
             CancelDrag();
             if (Visible)
             {
+                greeting.Stop();
+                spineDragon.Cancel();
                 daily.Paused = true;
                 bowl.Hide();
                 foreach (var cat in cats) cat.Hide();
@@ -241,7 +269,7 @@ namespace ThreeCats
         public void ShowPet()
         {
             CancelDrag();
-            UpdateScarf(DateTime.Today);
+            UpdateScarf(localDate().Date);
             daily.Paused = false;
             FitToScreen();
             audio.Refresh();
@@ -257,7 +285,7 @@ namespace ThreeCats
         public void ResizePet(int requestedWidth)
         {
             CancelDrag();
-            StopRoutine();
+            StopActions();
             layout.Resize(requestedWidth);
             FitToScreen();
             SaveSettings();
@@ -307,8 +335,12 @@ namespace ThreeCats
             foreach (var cat in cats)
             {
                 bool active = daily.ActiveCat == cat.CatId;
+                bool dragon = spineDragon.ActiveCat == cat.CatId;
                 Point foot = active ? daily.VisualPosition : layout.PositionOf(cat.CatId);
-                cat.Place(foot, layout.Width, active, IsLifted(cat));
+                if (dragon) foot.Offset(spineDragon.Offset);
+                if (drag != null && drag.HasTemporaryOrigin && !drag.Started && object.ReferenceEquals(cat, drag.Window))
+                    foot = drag.CatOrigin;
+                cat.Place(foot, layout.Width, active || dragon || IsLifted(cat), celebration.Costume);
             }
         }
 
@@ -344,10 +376,30 @@ namespace ThreeCats
             bowl.Hide();
         }
 
+        private void StopActions()
+        {
+            StopRoutine();
+            spineDragon.Cancel();
+        }
+
+        private Point GetSpineDragonHop(int cat)
+        {
+            Point foot = layout.PositionOf(cat);
+            Rectangle bounds = BoundsAt(foot);
+            Rectangle area = Screen.FromPoint(foot).WorkingArea;
+            int margin = layout.Width / 36;
+            int left = bounds.Left - area.Left - margin;
+            int right = area.Right - bounds.Right - margin;
+            int limit = (int)Math.Round(layout.Width * .13);
+            int distance = Math.Min(limit, Math.Max(0, Math.Max(left, right)));
+            int height = Math.Min((int)Math.Round(layout.Width * .07), Math.Max(0, bounds.Top - area.Top + layout.Width / 22));
+            return new Point(right >= left ? distance : -distance, height);
+        }
+
         private void MoveToPrimary()
         {
             CancelDrag();
-            StopRoutine();
+            StopActions();
             var area = Screen.PrimaryScreen.WorkingArea;
             Point offset = SpriteRenderer.CatFootOffset(layout.Width);
             layout.MoveQueue(new Point(area.Right - QueueBounds().Width - 24 + offset.X, area.Bottom - 12 - (SpriteRenderer.CatFrameSize(layout.Width).Height - offset.Y)));
@@ -359,7 +411,7 @@ namespace ThreeCats
         private void DisplayChanged(object sender, EventArgs args)
         {
             if (IsDisposed || !IsHandleCreated) return;
-            try { BeginInvoke((Action)delegate { CancelDrag(); StopRoutine(); FitToScreen(); SaveSettings(); }); }
+            try { BeginInvoke((Action)delegate { CancelDrag(); StopActions(); FitToScreen(); SaveSettings(); }); }
             catch (InvalidOperationException) { }
         }
 
@@ -374,6 +426,24 @@ namespace ThreeCats
                     motion.Update(0, 1);
                     SaveSettings();
                 }
+        }
+
+        private void UpdateCelebration(double now, bool allowGreeting)
+        {
+            DateTime date = localDate().Date;
+            if (date != currentDate)
+            {
+                currentDate = date;
+                celebration = CelebrationCalendar.Describe(date);
+                UpdateScarf(date);
+                greeting.Stop();
+            }
+            if (!allowGreeting || celebration.Message == null
+                || !seenGreetingDates.Add(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))) return;
+            greeting.Play(celebration, now);
+            nextStatus = 0;
+            settings.SeenGreetingDates = seenGreetingDates.OrderBy(key => key, StringComparer.Ordinal).ToArray();
+            SaveSettings();
         }
 
         private void RefreshAutoStart()
@@ -451,6 +521,18 @@ namespace ThreeCats
             }
         }
 
+        private void CatMouseEnter(object sender, EventArgs e)
+        {
+            if (settings.CursorTheme != "catnip" || !Visible || drag != null || MouseButtons != MouseButtons.None
+                || daily.ActiveCat >= 0 || menu.Visible || OwnedForms.Any(form => form.Visible)) return;
+            int cat = ((CatWindow)sender).CatId;
+            Point hop = GetSpineDragonHop(cat);
+            if (!spineDragon.TryStart(cat, hop.X, hop.Y)) return;
+            lastTime = clock.Elapsed.TotalSeconds;
+            nextStatus = 0;
+            TickAnimation();
+        }
+
         private void CatMouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
@@ -461,14 +543,23 @@ namespace ThreeCats
         private void BeginCatDrag(CatWindow cat, Point pointer, bool shift)
         {
             CancelDrag();
+            bool group = shift && layout.IsJoined(cat.CatId);
+            bool grabbedDragon = spineDragon.ActiveCat == cat.CatId && !group;
+            bool interruptedDragon = spineDragon.ActiveCat >= 0;
+            Point origin = layout.PositionOf(cat.CatId);
+            if (grabbedDragon) origin.Offset(spineDragon.Offset);
+            spineDragon.Cancel();
             drag = new CatDrag
             {
                 Window = cat,
                 Origin = pointer,
                 Snapshot = layout.Copy(),
-                Group = shift && layout.IsJoined(cat.CatId)
+                Group = group,
+                CatOrigin = origin,
+                HasTemporaryOrigin = grabbedDragon
             };
             cat.Capture = true;
+            if (interruptedDragon) TickAnimation();
         }
 
         private void CatMouseMove(object sender, MouseEventArgs e)
@@ -563,6 +654,7 @@ namespace ThreeCats
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             CancelDrag();
+            greeting.Stop();
             cursorSession.Dispose();
             timer.Stop();
             SaveSettings();
@@ -584,6 +676,9 @@ namespace ThreeCats
             {
                 cursorSession.Dispose();
                 if (dailyRenderer != null) dailyRenderer.Dispose();
+                spineDragonRenderer.Dispose();
+                costumeRenderer.Dispose();
+                greeting.Dispose();
                 liftRenderer.Dispose();
                 bowl.Dispose();
                 if (cats != null)
