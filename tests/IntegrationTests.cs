@@ -122,6 +122,23 @@ class IntegrationTests
                 && cats.All(cat => cat.Visible) && cats.Select(cat => cat.Handle).Distinct().Count() == 3,
                 "each cat has a stable identity and an independent visible window");
             var menu = (ContextMenuStrip)typeof(PetForm).GetField("menu", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet);
+            var scarf = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "二万试戴红围脖");
+            var erwan = (SpriteRenderer)typeof(CatWindow).GetField("renderer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(cats[1]);
+            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 4));
+            Check(!erwan.WearScarf && scarf.Available, "regular day offers scarf preview");
+            scarf.PerformClick();
+            Check(erwan.WearScarf && scarf.Checked, "preview puts the scarf on Erwan");
+            scarf.PerformClick();
+            Check(!erwan.WearScarf, "turning off preview restores normal appearance");
+            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 5));
+            Check(erwan.WearScarf && !scarf.Available, "automatic scarf starts on Lunar New Year's Eve");
+            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 20));
+            Check(erwan.WearScarf, "automatic scarf includes Lantern Festival");
+            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 21));
+            Check(!erwan.WearScarf && scarf.Available, "automatic scarf ends after Lantern Festival");
+            Invoke(pet, "UpdateScarf", new DateTime(2028, 1, 25));
+            Check(erwan.WearScarf, "scarf follows the next lunar year");
+            Invoke(pet, "UpdateScarf", DateTime.Today);
             Check(menu.Items.OfType<ToolStripMenuItem>().Any(item => item.Text == "开机自启动"), "tray provides optional startup toggle");
             var cursorMenu = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "全局光标");
             var cursorChoices = cursorMenu.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
@@ -186,9 +203,13 @@ class IntegrationTests
             Check(Layout(pet).Queue.SequenceEqual(new[] { 0, 1, 2 }), "a click within the drag threshold preserves the queue");
             Check(cats.All(cat => cat.Size == SpriteRenderer.CatFrameSize(Layout(pet).Width)),
                 "a click within the drag threshold keeps every cat standing");
+            var patStart = typeof(CatWindow).GetField("patStart", BindingFlags.Instance | BindingFlags.NonPublic);
+            Check((double)patStart.GetValue(cats[1]) >= 0 && double.IsNegativeInfinity((double)patStart.GetValue(cats[0]))
+                && double.IsNegativeInfinity((double)patStart.GetValue(cats[2])), "only the tapped cat reacts");
             Point originalLast = Layout(pet).PositionOf(2);
             var detachedFoot = new Point(anchor.X - 250, anchor.Y - 200);
             Point release = DragCatTo(pet, cats[1], detachedFoot);
+            Check(double.IsNegativeInfinity((double)patStart.GetValue(cats[1])), "lifting a cat clears the tap response");
             Check(Layout(pet).Queue.SequenceEqual(new[] { 0, 2 }) && Layout(pet).PositionOf(2).X < originalLast.X,
                 "left dragging a single window detaches only that cat and compacts the queue");
             Invoke(pet, "SaveSettings");

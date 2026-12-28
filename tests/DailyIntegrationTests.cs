@@ -218,9 +218,15 @@ internal static class DailyIntegrationTests
 
                     Point visual = daily.VisualPosition;
                     var pointer = new Point(visual.X, visual.Y - 25);
+                    Mouse(cats[catId], "OnMouseDown", pointer);
+                    Mouse(cats[catId], "OnMouseUp", pointer);
+                    Check(daily.ActiveCat == catId && daily.Phase == RoutinePhase.Acting && SameLayout(layout, confirmed)
+                        && bowl.Visible == daily.BowlVisible, kind + " ignores a light tap without interrupting the action");
                     Invoke(pet, "BeginCatDrag", cats[catId], pointer, false);
-                    Check(daily.ActiveCat == -1 && Foot(cats[catId], layout.Width, false) == visual && !bowl.Visible,
-                        kind + " can be picked up immediately at its current displayed position");
+                    Check(daily.ActiveCat == catId && Foot(cats[catId], layout.Width, true) == visual,
+                        kind + " keeps its current pose until the drag threshold");
+                    Invoke(pet, "UpdateDrag", new Point(pointer.X + 20, pointer.Y - 20));
+                    Check(daily.ActiveCat == -1 && !bowl.Visible, kind + " yields immediately to a real drag");
                     daily.Update(200, layout, bowlPosition, false);
                     Check(daily.ActiveCat == -1 && daily.CooldownRemaining == 0,
                         kind + " defers new routines throughout a long manual drag");

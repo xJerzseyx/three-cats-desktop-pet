@@ -26,6 +26,8 @@ namespace ThreeCats
         private readonly NotifyIcon tray;
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly ToolStripMenuItem visibility;
+        private readonly ToolStripMenuItem tryScarf = new ToolStripMenuItem("二万试戴红围脖") { CheckOnClick = true };
+        private DateTime scarfDate;
         private readonly ToolStripMenuItem status;
         private readonly ToolStripMenuItem autoStart;
         private readonly ToolStripMenuItem cursorMenu = new ToolStripMenuItem("全局光标");
@@ -34,6 +36,7 @@ namespace ThreeCats
         private double lastTime;
         private double musicMix;
         private double nextStatus;
+        private bool animationsEnabled;
         private CatDrag drag;
         private bool saveWarningShown;
         private static readonly string[] routineNames = { "", "伸懒腰", "打滚", "喝水", "吃饭" };
@@ -43,9 +46,7 @@ namespace ThreeCats
         {
             internal CatWindow Window;
             internal Point Origin;
-            internal Point CatOrigin;
             internal CatLayout Snapshot;
-            internal bool GrabbedRoutine;
             internal bool InterruptedRoutine;
             internal bool Group;
             internal bool Started;
@@ -84,6 +85,9 @@ namespace ThreeCats
             menu.Items.Add(new ToolStripSeparator());
             visibility = new ToolStripMenuItem("隐藏桌宠", null, delegate { ToggleVisibility(); });
             menu.Items.Add(visibility);
+            menu.Items.Add(tryScarf);
+            tryScarf.Click += delegate { DressErwan(tryScarf.Checked); };
+            UpdateScarf(DateTime.Today);
             var sizes = new ToolStripMenuItem("调整大小");
             foreach (int percent in new[] { 50, 75, 100, 125, 150, 200 })
             {
@@ -107,7 +111,7 @@ namespace ThreeCats
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("拖单猫 · Shift 拖队伍 · 滚轮缩放", null, delegate { }) .Enabled = false;
             menu.Items.Add("退出程序", null, delegate { Close(); });
-            menu.Opening += delegate { CancelDrag(); };
+            menu.Opening += delegate { CancelDrag(); UpdateScarf(DateTime.Today); };
             menu.Opened += RaiseMenu;
             foreach (var item in menu.Items.OfType<ToolStripDropDownItem>().Where(item => item.HasDropDownItems))
                 item.DropDown.Opened += RaiseMenu;
@@ -159,6 +163,22 @@ namespace ThreeCats
             Native.SetWindowPos(((ToolStripDropDown)sender).Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
         }
 
+        private void UpdateScarf(DateTime today)
+        {
+            if (today == scarfDate) return;
+            scarfDate = today;
+            bool holiday = NewYearScarf.InSeason(today);
+            tryScarf.Available = !holiday;
+            tryScarf.Checked = false;
+            DressErwan(holiday);
+        }
+
+        private void DressErwan(bool worn)
+        {
+            cats[1].SetScarf(worn);
+            preview.SetScarf(worn);
+        }
+
         private void TickAnimation()
         {
             double now = clock.Elapsed.TotalSeconds;
@@ -169,11 +189,18 @@ namespace ThreeCats
             if (drag != null && (Native.GetAsyncKeyState(0x1b) & 0x8000) != 0) CancelDrag();
             motion.Update(audio.ReadPeak(), elapsed);
             musicMix += ((motion.Playing ? 1 : 0) - musicMix) * (1 - Math.Exp(-elapsed * 9));
+            if (!motion.Playing && musicMix < .0001) musicMix = 0;
+            if (now > nextStatus)
+            {
+                animationsEnabled = Native.ClientAnimationsEnabled();
+                UpdateScarf(DateTime.Today);
+            }
             daily.Update(elapsed, layout, GetBowlPosition(), drag == null && !menu.Visible && !OwnedForms.Any(form => form.Visible));
             var cursor = Cursor.Position;
             ApplyLayout();
             foreach (var cat in cats)
-                cat.Animate(cursor, layout.Width, elapsed, musicMix, motion.Energy, now, daily, dailyRenderer, IsLifted(cat) ? liftRenderer : null);
+                cat.Animate(cursor, layout.Width, elapsed, musicMix, motion.Energy, now, daily, dailyRenderer,
+                    IsLifted(cat) ? liftRenderer : null, animationsEnabled);
             if (daily.BowlVisible)
             {
                 bowl.ShowMeal(daily.Kind, daily.BowlPosition, layout.Width);
@@ -214,6 +241,7 @@ namespace ThreeCats
         public void ShowPet()
         {
             CancelDrag();
+            UpdateScarf(DateTime.Today);
             daily.Paused = false;
             FitToScreen();
             audio.Refresh();
@@ -280,8 +308,6 @@ namespace ThreeCats
             {
                 bool active = daily.ActiveCat == cat.CatId;
                 Point foot = active ? daily.VisualPosition : layout.PositionOf(cat.CatId);
-                if (drag != null && drag.GrabbedRoutine && !drag.Started && object.ReferenceEquals(cat, drag.Window))
-                    foot = drag.CatOrigin;
                 cat.Place(foot, layout.Width, active, IsLifted(cat));
             }
         }
@@ -435,23 +461,14 @@ namespace ThreeCats
         private void BeginCatDrag(CatWindow cat, Point pointer, bool shift)
         {
             CancelDrag();
-            bool group = shift && layout.IsJoined(cat.CatId);
-            bool grabbedRoutine = daily.ActiveCat == cat.CatId && !group;
-            bool interruptedRoutine = grabbedRoutine || (group && daily.ActiveCat >= 0);
-            Point origin = grabbedRoutine ? daily.VisualPosition : layout.PositionOf(cat.CatId);
-            if (grabbedRoutine || group) StopRoutine();
             drag = new CatDrag
             {
                 Window = cat,
                 Origin = pointer,
-                CatOrigin = origin,
                 Snapshot = layout.Copy(),
-                Group = group,
-                GrabbedRoutine = grabbedRoutine,
-                InterruptedRoutine = interruptedRoutine
+                Group = shift && layout.IsJoined(cat.CatId)
             };
             cat.Capture = true;
-            if (grabbedRoutine) { ApplyLayout(); TickAnimation(); }
         }
 
         private void CatMouseMove(object sender, MouseEventArgs e)
@@ -470,6 +487,8 @@ namespace ThreeCats
                 Size threshold = SystemInformation.DragSize;
                 if (Math.Abs(dx) < threshold.Width / 2 && Math.Abs(dy) < threshold.Height / 2) return;
                 drag.Started = true;
+                drag.InterruptedRoutine = daily.ActiveCat >= 0 && (drag.Group || daily.ActiveCat == drag.Window.CatId);
+                if (drag.InterruptedRoutine) StopRoutine();
                 if (!drag.Group) layout.Detach(drag.Window.CatId);
             }
             if (drag.Group)
@@ -505,7 +524,13 @@ namespace ThreeCats
             if (completed.InterruptedRoutine) daily.Interrupt();
             completed.Window.Capture = false;
             preview.Hide();
-            if (!completed.Started) { ApplyLayout(); TickAnimation(); return; }
+            if (!completed.Started)
+            {
+                if (!completed.Group && daily.ActiveCat != completed.Window.CatId)
+                    completed.Window.Pat(clock.Elapsed.TotalSeconds);
+                TickAnimation();
+                return;
+            }
             if (!completed.Group && completed.CanReturn) layout.Join(completed.Window.CatId);
             FitToScreen();
             SaveSettings();

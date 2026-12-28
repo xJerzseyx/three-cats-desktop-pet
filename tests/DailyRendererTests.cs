@@ -107,7 +107,48 @@ class DailyRendererTests
         using (var renderer = new DailyRenderer())
         {
             if (DailyRenderer.FrameSize(1774).Width != 1600) throw new Exception("Size");
+            var atlases = (int[][])typeof(DailyRenderer).GetField("atlases",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(renderer);
+            int bellyRow = (256 + 173) * 1536 + 768;
+            if (Color.FromArgb(atlases[0][115 * 1536 + 143]).G < 120 ||
+                Color.FromArgb(atlases[0][144 * 1536 + 143]).G > 105 ||
+                Color.FromArgb(atlases[0][(256 + 146) * 1536 + 768 + 101]).G < 130)
+                throw new Exception("Yiwan's ruff, chest and upturned white paw must stay separate");
+            if (Color.FromArgb(atlases[0][bellyRow + 144]).G < 160 ||
+                Color.FromArgb(atlases[0][bellyRow + 169]).G > 110 ||
+                Color.FromArgb(atlases[0][bellyRow + 185]).G < 160)
+                throw new Exception("Yiwan's belly markings must stay separate in the belly-up roll frame");
             CheckMirror(idle, renderer);
+            idle.WearScarf = true;
+            CheckMirror(idle, renderer);
+            for (int kind = 0; kind < 4; kind++)
+            {
+                var routine = new DailyRoutine(new FixedRandom(1, kind));
+                var layout = new CatLayout(Point.Empty, 300);
+                var target = new Point(300, 0);
+                routine.Update(20, layout, target, true);
+                while (routine.ActiveCat >= 0)
+                {
+                    // Compare with the same bare pose so that fur shadows and blended frames count correctly.
+                    idle.WearScarf = false;
+                    using (var bare = (Bitmap)renderer.Render(idle, 1, 300, 0, 0, 0, 0, 0, routine).Clone())
+                    {
+                        idle.WearScarf = true;
+                        Bitmap frame = renderer.Render(idle, 1, 300, 0, 0, 0, 0, 0, routine);
+                        int red = 0;
+                        for (int y = 0; y < frame.Height; y += 2)
+                        for (int x = 0; x < frame.Width; x += 2)
+                        {
+                            Color pixel = frame.GetPixel(x, y);
+                            Color original = bare.GetPixel(x, y);
+                            if (pixel.A > 90 && pixel.R - pixel.G > original.R - original.G + 50) red++;
+                        }
+                        if (red < 3) throw new Exception("Scarf missing during " + routine.Kind + " " + routine.Phase);
+                    }
+                    routine.Update(.14, layout, target, false);
+                }
+            }
+            idle.WearScarf = false;
             for (int kind = 0; kind < 4; kind++)
             {
                 var routines = new DailyRoutine[3];

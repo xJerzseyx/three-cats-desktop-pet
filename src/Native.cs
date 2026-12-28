@@ -24,6 +24,14 @@ namespace ThreeCats
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint parameter, out bool value, uint flags);
+
+        public static bool ClientAnimationsEnabled()
+        {
+            const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+            bool enabled;
+            return SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, out enabled, 0) && enabled;
+        }
 
         public static void EnableDpi()
         {

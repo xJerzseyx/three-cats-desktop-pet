@@ -45,12 +45,26 @@ internal static class LiftRendererTests
                             for (int x = grip.X - 3; x <= grip.X + 3; x++)
                                 scruffVisible |= frame.GetPixel(x, y).A > 32;
                         Check(scruffVisible, "grip corresponds to visible scruff fur");
+                        if (cat == 0)
+                        {
+                            double scale = width * 1.22 / 1774;
+                            Check(frame.GetPixel(grip.X, grip.Y + (int)(252 * scale)).G > 120
+                                && frame.GetPixel(grip.X, grip.Y + (int)(304 * scale)).G < 105,
+                                "Yiwan keeps a short white ruff above a dark chest while lifted");
+                            Check(frame.GetPixel(grip.X, grip.Y + (int)(451 * scale)).G > 160
+                                && frame.GetPixel(grip.X, grip.Y + (int)(563 * scale)).G < 110
+                                && frame.GetPixel(grip.X, grip.Y + (int)(602 * scale)).G > 160,
+                                "Yiwan has two separate white belly markings at width " + width);
+                        }
                         for (int x = 0; x < frame.Width; x++)
                             Check(frame.GetPixel(x, 0).A == 0 && frame.GetPixel(x, frame.Height - 1).A == 0, "transparent vertical margin");
                         for (int y = 0; y < frame.Height; y++)
                             Check(frame.GetPixel(0, y).A == 0 && frame.GetPixel(frame.Width - 1, y).A == 0, "transparent horizontal margin");
                     }
                     Check(identities.Count == 3, "all three lifted identities remain distinct");
+                    string plain = Signature(renderer.Render(1, width));
+                    Check(plain != Signature(renderer.Render(1, width, true)), "scarf visible while lifted");
+                    Check(plain == Signature(renderer.Render(1, width)), "lift cache clears after scarf removal");
                 }
                 using (var preview = new Bitmap(900, 550))
                 using (var graphics = Graphics.FromImage(preview))

@@ -8,6 +8,8 @@ namespace ThreeCats
     public sealed class SpriteRenderer : IDisposable
     {
         private readonly int[] source;
+        private int[] dressed;
+        public bool WearScarf { get; set; }
         private readonly int sourceWidth;
         private readonly int sourceHeight;
         private readonly double[] centers = { 393, 904, 1441 };
@@ -31,6 +33,8 @@ namespace ThreeCats
                 var data = converted.LockBits(new Rectangle(0, 0, sourceWidth, sourceHeight), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
                 try { Marshal.Copy(data.Scan0, source, 0, source.Length); }
                 finally { converted.UnlockBits(data); }
+                YiwanChest.Sitting(source, sourceWidth);
+                YiwanBelly.Sitting(source, sourceWidth);
             }
         }
 
@@ -49,7 +53,8 @@ namespace ThreeCats
             return new Point((int)Math.Round(groupWidth * 425.0 / 1774), (int)Math.Round(groupWidth * 825.0 / 1774));
         }
 
-        public Bitmap RenderCat(int cat, int groupWidth, double horizontal, double vertical, double musicMix, double energy, double time)
+        public Bitmap RenderCat(int cat, int groupWidth, double horizontal, double vertical, double musicMix, double energy,
+            double time, double lids = 0, double pat = 0)
         {
             if (cat < 0 || cat >= 3) throw new ArgumentOutOfRangeException("cat");
             if (groupWidth < 1) throw new ArgumentOutOfRangeException("groupWidth");
@@ -57,10 +62,11 @@ namespace ThreeCats
             double[] gazeX = new double[3], gazeY = new double[3];
             gazeX[cat] = horizontal;
             gazeY[cat] = vertical;
-            return RenderCore(size.Width, size.Height, groupWidth / 1774.0, centers[cat] - 425, cat, cat + 1, gazeX, gazeY, musicMix, energy, time);
+            return RenderCore(size.Width, size.Height, groupWidth / 1774.0, centers[cat] - 425, cat, cat + 1,
+                gazeX, gazeY, musicMix, energy, time, lids, pat);
         }
 
-        private Bitmap RenderCore(int width, int height, double scale, double originX, int firstCat, int endCat, double[] horizontal, double[] vertical, double musicMix, double energy, double time)
+        private Bitmap RenderCore(int width, int height, double scale, double originX, int firstCat, int endCat, double[] horizontal, double[] vertical, double musicMix, double energy, double time, double lids = 0, double pat = 0)
         {
             if (frame == null || frame.Width != width || frame.Height != height)
             {
@@ -75,11 +81,18 @@ namespace ThreeCats
             double nod = Math.Sin(time * 7.0) * (3 + energy * 13) * musicMix;
             for (int cat = firstCat; cat < endCat; cat++)
             {
+                int[] artwork = source;
+                if (cat == 1 && WearScarf)
+                {
+                    if (dressed == null) dressed = NewYearScarf.Dress(source, sourceWidth, false);
+                    artwork = dressed;
+                }
                 double center = centers[cat];
                 double headAngle = horizontal[cat] * 0.065 * (1 - musicMix)
-                    + Math.Sin(time * 3.5) * (0.025 + energy * 0.055) * musicMix;
+                    + Math.Sin(time * 3.5) * (0.025 + energy * 0.055) * musicMix
+                    + (cat == 1 ? -.085 : .085) * pat * (1 - musicMix);
                 double offsetX = horizontal[cat] * 13 * (1 - musicMix);
-                double offsetY = vertical[cat] * 9 * (1 - musicMix) + nod;
+                double offsetY = (vertical[cat] * 9 - 12 * pat) * (1 - musicMix) + nod;
                 double bodyCos = Math.Cos(sway);
                 double bodySin = Math.Sin(sway);
                 int fromX = Math.Max(0, (int)((edges[cat] - 28 - originX) * scale));
@@ -102,8 +115,10 @@ namespace ThreeCats
                         int sampleX = (int)Math.Floor(center + cosine * headX + sine * headY);
                         int sampleY = (int)Math.Floor(335 - sine * headX + cosine * headY);
                         if (sampleX < edges[cat] || sampleX >= edges[cat + 1] || sampleY < 0 || sampleY >= sourceHeight) continue;
+                        if (lids > 0 && Math.Abs(sampleY - eyeCentersY[cat]) < 46)
+                            sampleY = LidSample(cat, ref sampleX, sampleY, lids, pat);
                         // Deform only the iris interior. Eye outlines and original eye colors stay anchored.
-                        if (sampleY > 222 && sampleY < 273)
+                        if (sampleY > 222 && sampleY < 273 && lids < .9)
                         {
                             for (int eye = 0; eye < 2; eye++)
                             {
@@ -117,7 +132,7 @@ namespace ThreeCats
                                 break;
                             }
                         }
-                        int color = source[sampleY * sourceWidth + sampleX];
+                        int color = artwork[sampleY * sourceWidth + sampleX];
                         if ((color & unchecked((int)0xff000000)) != 0) pixels[y * width + x] = color;
                     }
                 }
@@ -126,6 +141,35 @@ namespace ThreeCats
             try { Marshal.Copy(pixels, 0, locked.Scan0, pixels.Length); }
             finally { frame.UnlockBits(locked); }
             return frame;
+        }
+
+        // Draw the lids in source coordinates so that they rotate with the head.
+        private int LidSample(int cat, ref int x, int y, double lids, double pat)
+        {
+            int eye = x < centers[cat] ? 0 : 1;
+            double dx = x - eyeCentersX[cat, eye];
+            if (Math.Abs(dx) >= 37) return y;
+            double center = eyeCentersY[cat] + dx * (eye == 0 ? .21 : -.21);
+            double radius = Math.Sqrt(1 - dx * dx / (37 * 37));
+            double edge = 29 * radius;
+            double dy = y - center;
+            if (Math.Abs(dy) > edge + 10) return y;
+            double arc = 4 + (pat * 2 - 1) * (dx * dx / 110 - 5);
+            double line = (1 - lids) * center + lids * (eyeCentersY[cat] + arc);
+            double distance = Math.Abs(y - line);
+            double gap = edge * (1 - lids);
+            if (distance < gap) return y;
+            if (Math.Abs(dx) <= 30 && distance < gap + 5 * lids * radius)
+            {
+                x = (int)eyeCentersX[cat, eye] + (int)(dx * .18);
+                return (int)eyeCentersY[cat];
+            }
+            // Pull fur from just above and below the open eye, tapering at the corners.
+            double side = y < line ? -1 : 1;
+            double span = edge + 10 + side * (center - line) - gap;
+            if (span <= 0) return y;
+            double progress = (distance - gap) / span;
+            return (int)Math.Round(center + side * (edge + 10 * progress));
         }
 
         public void Dispose() { if (frame != null) frame.Dispose(); }

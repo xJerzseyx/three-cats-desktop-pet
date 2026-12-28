@@ -12,10 +12,13 @@ namespace ThreeCats
         private readonly Bitmap[] frames = new Bitmap[3];
         private static readonly Point[] grips = { new Point(288, 84), new Point(267, 76), new Point(259, 80) };
         private int renderedWidth;
+        private bool scarfCached;
 
         public LiftRenderer()
         {
             source = Load("ThreeCats.Lifted.png");
+            YiwanChest.Lifted(source);
+            using (var graphics = Graphics.FromImage(source)) YiwanBelly.DrawLift(graphics);
             graySource = Load("ThreeCats.LiftedGray.png");
         }
 
@@ -46,7 +49,7 @@ namespace ThreeCats
             return groupWidth * 1.22 / 1774;
         }
 
-        public Bitmap Render(int cat, int groupWidth)
+        public Bitmap Render(int cat, int groupWidth, bool wearScarf = false)
         {
             if (cat < 0 || cat >= 3) throw new ArgumentOutOfRangeException("cat");
             double scale = Scale(groupWidth);
@@ -55,6 +58,12 @@ namespace ThreeCats
                 foreach (var frame in frames) if (frame != null) frame.Dispose();
                 Array.Clear(frames, 0, frames.Length);
                 renderedWidth = groupWidth;
+            }
+            if (cat == 1 && scarfCached != wearScarf)
+            {
+                if (frames[cat] != null) frames[cat].Dispose();
+                frames[cat] = null;
+                scarfCached = wearScarf;
             }
             if (frames[cat] != null) return frames[cat];
             Size size = FrameSize(groupWidth);
@@ -68,6 +77,12 @@ namespace ThreeCats
             {
                 graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 graphics.DrawImage(artwork, target, new Rectangle(cat * cellWidth, 0, cellWidth, artwork.Height), GraphicsUnit.Pixel);
+                if (cat == 1 && wearScarf)
+                {
+                    graphics.TranslateTransform(target.X - target.Width, target.Y);
+                    graphics.ScaleTransform((float)scale, (float)scale);
+                    NewYearScarf.DrawLifted(graphics);
+                }
             }
             frames[cat] = rendered;
             return rendered;

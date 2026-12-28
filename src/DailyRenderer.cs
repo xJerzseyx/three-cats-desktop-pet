@@ -8,6 +8,8 @@ namespace ThreeCats
     public sealed class DailyRenderer : IDisposable
     {
         readonly int[][] atlases = new int[3][];
+        int[] dressed;
+        int[] currentAtlas;
         readonly Rectangle[,] bounds = new Rectangle[3, 24];
         static readonly int[] sourceBottom = { 840, 838, 836 };
         readonly double[] proportions = new double[3];
@@ -25,8 +27,13 @@ namespace ThreeCats
                 using (var original = new Bitmap(stream))
                 using (var atlas = new Bitmap(original.Width, original.Height, PixelFormat.Format32bppPArgb))
                 {
-                    using (var graphics = Graphics.FromImage(atlas)) graphics.DrawImageUnscaled(original, 0, 0);
+                    using (var graphics = Graphics.FromImage(atlas))
+                    {
+                        graphics.DrawImageUnscaled(original, 0, 0);
+                        if (cat == 0) YiwanBelly.DrawRoll(graphics, original);
+                    }
                     int[] source = Read(atlas, null);
+                    if (cat == 0) YiwanChest.Daily(source);
                     for (int i = 0; i < source.Length; i++)
                     {
                         if ((uint)source[i] >> 24 <= 32) source[i] = 0;
@@ -143,6 +150,12 @@ namespace ThreeCats
                 pixels = new int[size.Width * size.Height];
             }
             Bitmap original = idle.RenderCat(catId, groupWidth, horizontal, vertical, musicMix, energy, time);
+            currentAtlas = atlases[catId];
+            if (catId == 1 && idle.WearScarf)
+            {
+                if (dressed == null) dressed = NewYearScarf.Dress(currentAtlas, 1536, true);
+                currentAtlas = dressed;
+            }
             originalPixels = Read(original, originalPixels);
             int previous;
             int next;
@@ -215,7 +228,7 @@ namespace ThreeCats
             int atlasX = (int)Math.Floor(box.X + box.Width / 2.0 + localX);
             int atlasY = (int)Math.Floor(box.Bottom + (y + .5 - baseline) / scale);
             if (atlasX < 0 || atlasY < 0 || atlasX >= 256 || atlasY >= 256) return 0;
-            return atlases[cat][((frame / 6) * 256 + atlasY) * 1536 + (frame % 6) * 256 + atlasX];
+            return currentAtlas[((frame / 6) * 256 + atlasY) * 1536 + (frame % 6) * 256 + atlasX];
         }
 
         static double Ease(double progress)

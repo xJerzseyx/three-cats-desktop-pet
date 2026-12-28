@@ -10,12 +10,23 @@ namespace ThreeCats
         private readonly SpriteRenderer renderer = new SpriteRenderer();
         private double lookX;
         private double lookY;
+        private static readonly Random blinkRandom = new Random();
+        private double nextBlink;
+        private double patStart = double.NegativeInfinity;
+        private int idleFrameWidth;
         public int CatId { get; private set; }
+        internal void SetScarf(bool worn)
+        {
+            if (renderer.WearScarf == worn) return;
+            renderer.WearScarf = worn;
+            idleFrameWidth = 0;
+        }
         internal event Action ScreenChanged;
 
         public CatWindow(int catId)
         {
             CatId = catId;
+            nextBlink = 2 + catId * 1.5 + blinkRandom.NextDouble();
             Text = Program.AppName;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -52,8 +63,21 @@ namespace ThreeCats
             if (Location != position) Location = position;
         }
 
+        internal void Pat(double time)
+        {
+            if (time - patStart < .38) return;
+            patStart = time;
+            nextBlink = time + 4 + blinkRandom.NextDouble() * 6;
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            idleFrameWidth = 0;
+            base.OnVisibleChanged(e);
+        }
+
         internal void Animate(Point cursor, int groupWidth, double elapsed, double musicMix, double energy, double time,
-            DailyRoutine routine = null, DailyRenderer dailyRenderer = null, LiftRenderer liftRenderer = null)
+            DailyRoutine routine = null, DailyRenderer dailyRenderer = null, LiftRenderer liftRenderer = null, bool animationsEnabled = true)
         {
             if (!Visible) return;
             bool daily = routine != null && routine.ActiveCat == CatId;
@@ -63,12 +87,30 @@ namespace ThreeCats
             double desiredX = Math.Max(-1, Math.Min(1, (cursor.X - Left - offset.X) / Math.Max(160, groupWidth * 0.55)));
             double headY = Top + offset.Y - idleOffset.Y + idleSize.Height * 0.29;
             double desiredY = Math.Max(-1, Math.Min(1, (cursor.Y - headY) / Math.Max(130, idleSize.Height * 0.8)));
-            lookX += (desiredX - lookX) * (1 - Math.Exp(-elapsed * 8));
-            lookY += (desiredY - lookY) * (1 - Math.Exp(-elapsed * 8));
+            if (lookX != desiredX || lookY != desiredY) idleFrameWidth = 0;
+            double follow = 1 - Math.Exp(-elapsed * 8);
+            lookX += (desiredX - lookX) * follow;
+            lookY += (desiredY - lookY) * follow;
+            if (Math.Abs(desiredX - lookX) < .0005) lookX = desiredX;
+            if (Math.Abs(desiredY - lookY) < .0005) lookY = desiredY;
+            if (daily || liftRenderer != null) patStart = double.NegativeInfinity;
+            double sincePat = time - patStart;
+            double pat = Math.Max(0, Math.Min(1, Math.Min(sincePat / .12, (.38 - sincePat) / .19)));
+            double blink = time - nextBlink;
+            if (blink >= .26) nextBlink = time + 4 + blinkRandom.NextDouble() * 6;
+            double lids = animationsEnabled ? Math.Max(0, Math.Min(1, Math.Min(blink / .09, (.26 - blink) / .13))) : 0;
+            lids = Math.Max(lids, pat);
+
+            // A layered window retains its last bitmap until the pose or size changes.
+            bool still = !daily && liftRenderer == null && musicMix == 0 && lids == 0
+                && lookX == desiredX && lookY == desiredY;
+            if (still && idleFrameWidth == groupWidth) return;
+            idleFrameWidth = still ? groupWidth : 0;
             Bitmap frame;
-            if (liftRenderer != null) frame = liftRenderer.Render(CatId, groupWidth);
+            if (liftRenderer != null) frame = liftRenderer.Render(CatId, groupWidth, renderer.WearScarf);
             else if (daily) frame = dailyRenderer.Render(renderer, CatId, groupWidth, lookX, lookY, musicMix, energy, time, routine);
-            else frame = renderer.RenderCat(CatId, groupWidth, lookX, lookY, musicMix, energy, time);
+            else frame = renderer.RenderCat(CatId, groupWidth, lookX, lookY, musicMix, energy, time,
+                lids, animationsEnabled ? pat : 0);
             Native.Present(Handle, frame, Location);
         }
 
@@ -84,6 +126,13 @@ namespace ThreeCats
         private readonly SpriteRenderer renderer = new SpriteRenderer();
         private Bitmap emptyFrame;
         private int emptyWidth;
+
+        internal void SetScarf(bool worn)
+        {
+            if (renderer.WearScarf == worn) return;
+            renderer.WearScarf = worn;
+            emptyWidth = 0;
+        }
 
         internal QueuePreview()
         {
