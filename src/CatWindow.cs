@@ -128,7 +128,11 @@ namespace ThreeCats
             if (costume != Costume.None)
             {
                 CostumePose pose = SpriteRenderer.GetCostumePose(CatId, groupWidth, lookX, lookY, musicMix, energy, time, tilt);
-                if (liftRenderer != null) pose = liftRenderer.GetCostumePose(CatId, groupWidth);
+                if (liftRenderer != null)
+                {
+                    pose = liftRenderer.GetCostumePose(CatId, groupWidth);
+                    if (costume == Costume.SpringFestival && CatId != 1) pose = pose.InFrame(0, -groupWidth / 75f);
+                }
                 else if (daily) pose = dailyRenderer.GetCostumePose(CatId, groupWidth, routine, pose);
                 else if (dragon) pose = spineDragonRenderer.GetCostumePose(CatId, groupWidth, spineDragon, pose);
                 frame = costumeRenderer.Render(CatId, frame, groupWidth, costume, pose, renderer.WearScarf);
@@ -148,6 +152,7 @@ namespace ThreeCats
         private readonly SpriteRenderer renderer = new SpriteRenderer();
         private Bitmap emptyFrame;
         private int emptyWidth;
+        private Costume emptyCostume;
 
         internal void SetScarf(bool worn)
         {
@@ -176,32 +181,45 @@ namespace ThreeCats
             }
         }
 
-        internal void ShowTarget(CatLayout layout, int catId, bool ready, double musicMix, double energy, double time)
+        internal void ShowTarget(CatLayout layout, int catId, bool ready, double musicMix, double energy, double time,
+            Costume costume, CostumeRenderer wardrobe)
         {
             if (!ready && layout.Queue.Count > 0) { Hide(); return; }
             Bitmap frame;
+            int padding = CostumeRenderer.Padding(layout.Width, costume);
             Point foot = ready ? layout.TailPosition : layout.Anchor;
             if (ready)
-                frame = renderer.RenderCat(catId, layout.Width, 0, 0, musicMix, energy, time);
+                frame = PreviewCat(catId, layout.Width, musicMix, energy, time, costume, wardrobe);
             else
             {
-                if (emptyFrame == null || emptyWidth != layout.Width)
+                if (emptyFrame == null || emptyWidth != layout.Width || emptyCostume != costume)
                 {
                     if (emptyFrame != null) emptyFrame.Dispose();
                     Size size = SpriteRenderer.CatFrameSize(layout.Width);
-                    emptyFrame = new Bitmap(size.Width + layout.Spacing * 2, size.Height, PixelFormat.Format32bppPArgb);
+                    emptyFrame = new Bitmap(size.Width + layout.Spacing * 2 + padding * 2,
+                        size.Height + padding * 2, PixelFormat.Format32bppPArgb);
                     using (var graphics = Graphics.FromImage(emptyFrame))
                         for (int id = 0; id < 3; id++)
-                            graphics.DrawImageUnscaled(renderer.RenderCat(id, layout.Width, 0, 0, 0, 0, 0), id * layout.Spacing, 0);
+                            graphics.DrawImageUnscaled(PreviewCat(id, layout.Width, 0, 0, 0, costume, wardrobe), id * layout.Spacing, 0);
                     emptyWidth = layout.Width;
+                    emptyCostume = costume;
                 }
                 frame = emptyFrame;
             }
             Point offset = SpriteRenderer.CatFootOffset(layout.Width);
             Size = frame.Size;
-            Location = new Point(foot.X - offset.X, foot.Y - offset.Y);
+            Location = new Point(foot.X - offset.X - padding, foot.Y - offset.Y - padding);
             if (!Visible) Show();
             Native.Present(Handle, frame, Location, ready ? (byte)120 : (byte)55);
+        }
+
+        private Bitmap PreviewCat(int cat, int width, double musicMix, double energy, double time,
+            Costume costume, CostumeRenderer wardrobe)
+        {
+            Bitmap frame = renderer.RenderCat(cat, width, 0, 0, musicMix, energy, time);
+            if (costume == Costume.None) return frame;
+            var pose = SpriteRenderer.GetCostumePose(cat, width, 0, 0, musicMix, energy, time, 0);
+            return wardrobe.Render(cat, frame, width, costume, pose, cat == 1 && renderer.WearScarf);
         }
 
         protected override void Dispose(bool disposing)

@@ -17,7 +17,6 @@ namespace ThreeCats
         public LiftRenderer()
         {
             source = Load("ThreeCats.Lifted.png");
-            YiwanChest.Lifted(source);
             using (var graphics = Graphics.FromImage(source)) YiwanBelly.DrawLift(graphics);
             graySource = Load("ThreeCats.LiftedGray.png");
         }

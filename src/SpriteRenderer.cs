@@ -33,7 +33,6 @@ namespace ThreeCats
                 var data = converted.LockBits(new Rectangle(0, 0, sourceWidth, sourceHeight), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
                 try { Marshal.Copy(data.Scan0, source, 0, source.Length); }
                 finally { converted.UnlockBits(data); }
-                YiwanChest.Sitting(source, sourceWidth);
                 YiwanBelly.Sitting(source, sourceWidth);
             }
         }

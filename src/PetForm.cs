@@ -34,8 +34,10 @@ namespace ThreeCats
         private readonly NotifyIcon tray;
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly ToolStripMenuItem visibility;
-        private readonly ToolStripMenuItem tryScarf = new ToolStripMenuItem("二万试戴红围脖") { CheckOnClick = true };
-        private DateTime scarfDate;
+        private readonly ToolStripMenuItem festivalMenu = new ToolStripMenuItem("节日换装");
+        private readonly MenuAim menuAim;
+        private Costume? costumePreview;
+        private Costume ActiveCostume { get { return costumePreview ?? celebration.Costume; } }
         private readonly ToolStripMenuItem status;
         private readonly ToolStripMenuItem autoStart;
         private readonly ToolStripMenuItem cursorMenu = new ToolStripMenuItem("全局光标");
@@ -103,9 +105,12 @@ namespace ThreeCats
             menu.Items.Add(new ToolStripSeparator());
             visibility = new ToolStripMenuItem("隐藏桌宠", null, delegate { ToggleVisibility(); });
             menu.Items.Add(visibility);
-            menu.Items.Add(tryScarf);
-            tryScarf.Click += delegate { DressErwan(tryScarf.Checked); };
-            UpdateScarf(localDate().Date);
+            menu.Items.Add(festivalMenu);
+            AddCostumeChoice("按日期自动换装", null);
+            festivalMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddCostumeChoice("试穿春节围脖", Costume.SpringFestival);
+            AddCostumeChoice("试穿万圣节装扮", Costume.Halloween);
+            AddCostumeChoice("试穿圣诞节装扮", Costume.Christmas);
             var sizes = new ToolStripMenuItem("调整大小");
             foreach (int percent in new[] { 50, 75, 100, 125, 150, 200 })
             {
@@ -129,10 +134,11 @@ namespace ThreeCats
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("拖单猫 · Shift 拖队伍 · 滚轮缩放", null, delegate { }) .Enabled = false;
             menu.Items.Add("退出程序", null, delegate { Close(); });
-            menu.Opening += delegate { CancelDrag(); UpdateScarf(localDate().Date); };
+            menu.Opening += delegate { CancelDrag(); UpdateCelebration(clock.Elapsed.TotalSeconds, false); };
             menu.Opened += RaiseMenu;
             foreach (var item in menu.Items.OfType<ToolStripDropDownItem>().Where(item => item.HasDropDownItems))
                 item.DropDown.Opened += RaiseMenu;
+            menuAim = new MenuAim(menu);
             tray = new NotifyIcon { Text = Program.AppName, Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true };
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ToggleVisibility(); };
             RefreshAutoStart();
@@ -181,20 +187,24 @@ namespace ThreeCats
             Native.SetWindowPos(((ToolStripDropDown)sender).Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
         }
 
-        private void UpdateScarf(DateTime today)
+        private void AddCostumeChoice(string label, Costume? value)
         {
-            if (today == scarfDate) return;
-            scarfDate = today;
-            bool holiday = NewYearScarf.InSeason(today);
-            tryScarf.Available = !holiday;
-            tryScarf.Checked = false;
-            DressErwan(holiday);
+            festivalMenu.DropDownItems.Add(new ToolStripMenuItem(label, null, delegate
+            {
+                costumePreview = value;
+                ApplyCostume();
+                if (Visible) TickAnimation();
+                else ShowPet();
+            }) { Tag = value, Checked = !value.HasValue });
         }
 
-        private void DressErwan(bool worn)
+        private void ApplyCostume()
         {
+            bool worn = ActiveCostume == Costume.SpringFestival;
             cats[1].SetScarf(worn);
             preview.SetScarf(worn);
+            foreach (var item in festivalMenu.DropDownItems.OfType<ToolStripMenuItem>())
+                item.Checked = Equals(item.Tag, costumePreview);
         }
 
         private void TickAnimation()
@@ -217,7 +227,7 @@ namespace ThreeCats
             ApplyLayout();
             foreach (var cat in cats)
                 cat.Animate(cursor, layout.Width, elapsed, musicMix, motion.Energy, now, daily, dailyRenderer,
-                    IsLifted(cat) ? liftRenderer : null, spineDragon, spineDragonRenderer, celebration.Costume, costumeRenderer, animationsEnabled);
+                    IsLifted(cat) ? liftRenderer : null, spineDragon, spineDragonRenderer, ActiveCostume, costumeRenderer, animationsEnabled);
             if (daily.BowlVisible)
             {
                 bowl.ShowMeal(daily.Kind, daily.BowlPosition, layout.Width);
@@ -225,7 +235,7 @@ namespace ThreeCats
             }
             else bowl.Hide();
             if (drag != null && drag.Started && !drag.Group)
-                preview.ShowTarget(layout, drag.Window.CatId, drag.CanReturn, musicMix, motion.Energy, now);
+                preview.ShowTarget(layout, drag.Window.CatId, drag.CanReturn, musicMix, motion.Energy, now, ActiveCostume, costumeRenderer);
             if (greeting.IsPlaying)
             {
                 var queue = layout.Queue;
@@ -269,7 +279,7 @@ namespace ThreeCats
         public void ShowPet()
         {
             CancelDrag();
-            UpdateScarf(localDate().Date);
+            UpdateCelebration(clock.Elapsed.TotalSeconds, false);
             daily.Paused = false;
             FitToScreen();
             audio.Refresh();
@@ -340,7 +350,7 @@ namespace ThreeCats
                 if (dragon) foot.Offset(spineDragon.Offset);
                 if (drag != null && drag.HasTemporaryOrigin && !drag.Started && object.ReferenceEquals(cat, drag.Window))
                     foot = drag.CatOrigin;
-                cat.Place(foot, layout.Width, active || dragon || IsLifted(cat), celebration.Costume);
+                cat.Place(foot, layout.Width, active || dragon || IsLifted(cat), ActiveCostume);
             }
         }
 
@@ -435,7 +445,8 @@ namespace ThreeCats
             {
                 currentDate = date;
                 celebration = CelebrationCalendar.Describe(date);
-                UpdateScarf(date);
+                costumePreview = null;
+                ApplyCostume();
                 greeting.Stop();
             }
             if (!allowGreeting || celebration.Message == null
@@ -674,6 +685,7 @@ namespace ThreeCats
         {
             if (disposing)
             {
+                if (menuAim != null) menuAim.Dispose();
                 cursorSession.Dispose();
                 if (dailyRenderer != null) dailyRenderer.Dispose();
                 spineDragonRenderer.Dispose();

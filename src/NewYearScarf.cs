@@ -11,9 +11,10 @@ namespace ThreeCats
     {
         static readonly Lazy<Bitmap> scarf = new Lazy<Bitmap>(() => LoadScarf(false));
         static readonly Lazy<Bitmap> band = new Lazy<Bitmap>(() => LoadScarf(true));
+        static readonly Lazy<Bitmap> knit = new Lazy<Bitmap>(() => LoadScarf(false, true));
 
         // Keep the tufts and their contact shadows. Fade only the surrounding coat into each pose.
-        static Bitmap LoadScarf(bool side)
+        static Bitmap LoadScarf(bool side, bool onlyFabric = false)
         {
             using (var stream = typeof(NewYearScarf).Assembly.GetManifestResourceStream("ThreeCats.Scarf.png"))
             using (var original = new Bitmap(stream))
@@ -33,7 +34,19 @@ namespace ThreeCats
                         int tail = side ? edge : Math.Max(266 - y, 522 - x - y / 2);
                         int alpha = Math.Max(0, Math.Min(255, 5 * Math.Min(edge, tail)));
                         int i = y * area.Width + x;
-                        pixels[i] = (pixels[i] & 0xffffff) | (alpha << 24);
+                        int color = pixels[i];
+                        if (onlyFabric)
+                        {
+                            int red = (color >> 16) & 255, green = (color >> 8) & 255, blue = color & 255;
+                            // Isolate the red fibre and gold embroidery from Erwan's cream fur.
+                            bool embroidery = x >= 286 && x <= 373 && y >= 94 && y <= 206 &&
+                                green > 65 && green - blue > 32;
+                            int fabric = embroidery ? green - blue - 27 : red - green - Math.Max(35, green / 2);
+                            alpha = Math.Min(alpha, Math.Max(0, Math.Min(255, fabric * 13)));
+                            if (!embroidery && alpha < 255)
+                                color = (red << 16) | (Math.Min(green, red / 2) << 8) | Math.Min(blue, red / 2);
+                        }
+                        pixels[i] = (color & 0xffffff) | (alpha << 24);
                     }
                     Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
                 }
@@ -113,6 +126,16 @@ namespace ThreeCats
             // The pose already moves the anchor. Keep the embroidered character readable.
             g.ScaleTransform(pose.Scale, pose.Scale);
             Draw(g, scarf.Value, 0, -8, 95, 65, 0);
+            g.Restore(saved);
+        }
+
+        internal static void DrawKnitted(Graphics g, int cat, CostumePose pose, int padding)
+        {
+            var saved = g.Save();
+            g.TranslateTransform(pose.Scarf.X + padding, pose.Scarf.Y + padding);
+            g.RotateTransform(pose.Angle);
+            g.ScaleTransform(pose.Scale, pose.Scale);
+            Draw(g, knit.Value, 0, cat == 0 ? 1 : 2, cat == 0 ? 94 : 91, cat == 0 ? 70 : 66, 0);
             g.Restore(saved);
         }
 

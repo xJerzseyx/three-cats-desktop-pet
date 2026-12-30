@@ -111,9 +111,9 @@ class DailyRendererTests
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(renderer);
             int bellyRow = (256 + 173) * 1536 + 768;
             if (Color.FromArgb(atlases[0][115 * 1536 + 143]).G < 120 ||
-                Color.FromArgb(atlases[0][144 * 1536 + 143]).G > 105 ||
+                Color.FromArgb(atlases[0][144 * 1536 + 143]).G < 170 ||
                 Color.FromArgb(atlases[0][(256 + 146) * 1536 + 768 + 101]).G < 130)
-                throw new Exception("Yiwan's ruff, chest and upturned white paw must stay separate");
+                throw new Exception("Yiwan keeps the original white chest and upturned white paw");
             if (Color.FromArgb(atlases[0][bellyRow + 144]).G < 160 ||
                 Color.FromArgb(atlases[0][bellyRow + 169]).G > 110 ||
                 Color.FromArgb(atlases[0][bellyRow + 185]).G < 160)

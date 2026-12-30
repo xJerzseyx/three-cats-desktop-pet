@@ -57,11 +57,12 @@ namespace ThreeCats
         {
             if (date.Month == 12 && date.Day == 25) return Costume.Christmas;
             if (date.Month == 10 && date.Day == 31) return Costume.Halloween;
+            if (NewYearScarf.InSeason(date)) return Costume.SpringFestival;
             if (date.Month <= 3 && date.Year >= 1901 && date.Year <= LastCalendarYear)
             {
                 DateTime newYear = lunar.ToDateTime(date.Year, 1, 1, 0, 0, 0, 0);
                 int offset = (date.Date - newYear).Days;
-                if (offset >= -7 && offset <= 6) return Costume.SpringFestival;
+                if (offset >= -7 && offset < 0) return Costume.SpringFestival;
             }
             return Costume.None;
         }

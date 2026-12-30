@@ -49,8 +49,8 @@ internal static class LiftRendererTests
                         {
                             double scale = width * 1.22 / 1774;
                             Check(frame.GetPixel(grip.X, grip.Y + (int)(252 * scale)).G > 120
-                                && frame.GetPixel(grip.X, grip.Y + (int)(304 * scale)).G < 105,
-                                "Yiwan keeps a short white ruff above a dark chest while lifted");
+                                && frame.GetPixel(grip.X, grip.Y + (int)(304 * scale)).G > 140,
+                                "Yiwan keeps the original white chest while lifted");
                             Check(frame.GetPixel(grip.X, grip.Y + (int)(451 * scale)).G > 160
                                 && frame.GetPixel(grip.X, grip.Y + (int)(563 * scale)).G < 110
                                 && frame.GetPixel(grip.X, grip.Y + (int)(602 * scale)).G > 160,

@@ -44,9 +44,8 @@ internal static class RendererTests
             Bitmap group = groupRenderer.Render(1774, new double[3], new double[3], 0, 0, 0);
             Assert(group.GetPixel(394, 386).G > 120 && group.GetPixel(304, 378).G > 120
                 && group.GetPixel(482, 378).G > 120, "Yiwan keeps a wide white ruff under the chin");
-            for (int y = 425; y < 568; y++)
-            for (int x = 281; x < 505; x++)
-                Assert(group.GetPixel(x, y).G < 110, "No old white bib or bright seams on Yiwan's chest");
+            Assert(group.GetPixel(394, 464).G > 175 && group.GetPixel(394, 526).G > 175 &&
+                group.GetPixel(394, 583).G < 100, "Original white chest ruff ends above the belly tuft");
             Assert(group.GetPixel(392, 614).G > 150 && group.GetPixel(392, 630).G > 120,
                 "A little white belly fur shows between seated Yiwan's legs");
             Assert(group.GetPixel(366, 614).G < 95 && group.GetPixel(418, 614).G < 95 &&

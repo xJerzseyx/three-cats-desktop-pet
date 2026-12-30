@@ -129,23 +129,6 @@ class IntegrationTests
                 && cats.All(cat => cat.Visible) && cats.Select(cat => cat.Handle).Distinct().Count() == 3,
                 "each cat has a stable identity and an independent visible window");
             var menu = (ContextMenuStrip)typeof(PetForm).GetField("menu", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet);
-            var scarf = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "二万试戴红围脖");
-            var erwan = (SpriteRenderer)typeof(CatWindow).GetField("renderer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(cats[1]);
-            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 4));
-            Check(!erwan.WearScarf && scarf.Available, "regular day offers scarf preview");
-            scarf.PerformClick();
-            Check(erwan.WearScarf && scarf.Checked, "preview puts the scarf on Erwan");
-            scarf.PerformClick();
-            Check(!erwan.WearScarf, "turning off preview restores normal appearance");
-            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 5));
-            Check(erwan.WearScarf && !scarf.Available, "automatic scarf starts on Lunar New Year's Eve");
-            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 20));
-            Check(erwan.WearScarf, "automatic scarf includes Lantern Festival");
-            Invoke(pet, "UpdateScarf", new DateTime(2027, 2, 21));
-            Check(!erwan.WearScarf && scarf.Available, "automatic scarf ends after Lantern Festival");
-            Invoke(pet, "UpdateScarf", new DateTime(2028, 1, 25));
-            Check(erwan.WearScarf, "scarf follows the next lunar year");
-            Invoke(pet, "UpdateScarf", DateTime.Today);
             Check(menu.Items.OfType<ToolStripMenuItem>().Any(item => item.Text == "开机自启动"), "tray provides optional startup toggle");
             var cursorMenu = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "全局光标");
             var cursorChoices = cursorMenu.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
@@ -154,6 +137,8 @@ class IntegrationTests
             Check(cursorChoices.Single(item => item.Checked).Text == "关闭并恢复原光标", "saved off choice stays selected at startup");
             var animationTime = typeof(PetForm).GetField("lastTime", BindingFlags.Instance | BindingFlags.NonPublic);
             var sizes = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "调整大小");
+            var festival = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "节日换装");
+            var submenus = new[] { sizes, cursorMenu, festival };
             sizes.DropDownItems.OfType<ToolStripMenuItem>().Single(item => item.Text == "放大").PerformClick();
             Check(Layout(pet).Width == 336, "enlarge menu scales from the common group width");
             pet.ResizePet(600);
@@ -162,10 +147,10 @@ class IntegrationTests
             pet.ResizePet(300);
             // Other desktop apps can take focus while these Z-order checks pump messages.
             menu.AutoClose = false;
-            foreach (var child in new[] { sizes, cursorMenu }) child.DropDown.AutoClose = false;
+            foreach (var child in submenus) child.DropDown.AutoClose = false;
             string menuClosed = "none", childClosed = "none";
             menu.Closed += delegate(object sender, ToolStripDropDownClosedEventArgs args) { menuClosed = args.CloseReason.ToString(); };
-            foreach (var child in new[] { sizes, cursorMenu })
+            foreach (var child in submenus)
                 child.DropDown.Closed += delegate(object sender, ToolStripDropDownClosedEventArgs args) { childClosed = args.CloseReason.ToString(); };
             using (var foreground = new Form { ShowInTaskbar = false, Size = new Size(100, 100) })
             foreach (bool fromPet in new[] { true, false })
@@ -185,7 +170,7 @@ class IntegrationTests
                 Check(menu.Visible && cats.All(cat => IsAbove(menu.Handle, cat.Handle)), entry + " stays above every animated cat");
                 Check(pet.Visible && (double)animationTime.GetValue(pet) > beforeMenu + 1,
                     entry + " keeps the pet animation running");
-                foreach (var submenu in new[] { sizes, cursorMenu })
+                foreach (var submenu in submenus)
                 {
                     submenu.ShowDropDown();
                     Pump(1300);
@@ -202,7 +187,7 @@ class IntegrationTests
                 Check(pet.Visible && pet.TopMost, entry + " preserves desktop pet visibility and topmost after closing");
             }
             menu.AutoClose = true;
-            foreach (var child in new[] { sizes, cursorMenu }) child.DropDown.AutoClose = true;
+            foreach (var child in submenus) child.DropDown.AutoClose = true;
             Point anchor = Layout(pet).Anchor;
             Point click = cats[1].PointToScreen(new Point(cats[1].Width / 2, cats[1].Height / 2));
             Mouse(cats[1], "OnMouseDown", click);

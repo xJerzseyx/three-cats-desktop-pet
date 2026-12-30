@@ -66,13 +66,17 @@ namespace ThreeCats
             }
             int index = (int)costume;
             if (costume != Costume.SpringFestival && hats[index] == null) hats[index] = DrawHat(costume);
-            if (!hasScarf && scarves[index] == null) scarves[index] = DrawScarf(costume);
+            if (costume != Costume.SpringFestival && scarves[index] == null) scarves[index] = DrawScarf(costume);
             using (var graphics = Graphics.FromImage(output))
             {
                 graphics.Clear(Color.Transparent);
                 graphics.DrawImageUnscaled(cat, padding, padding);
                 graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                if (!hasScarf) DrawPiece(graphics, scarves[index], pose.Scarf, new Point(62, 19), pose, padding);
+                if (costume == Costume.SpringFestival)
+                {
+                    if (!hasScarf) NewYearScarf.DrawKnitted(graphics, catId, pose, padding);
+                }
+                else DrawPiece(graphics, scarves[index], pose.Scarf, new Point(62, 19), pose, padding);
                 if (hats[index] != null) DrawPiece(graphics, hats[index], pose.Hat, new Point(62, 62), pose, padding);
             }
             return output;
@@ -127,10 +131,8 @@ namespace ThreeCats
         private static Bitmap DrawScarf(Costume costume)
         {
             var bitmap = new Bitmap(124, 66, PixelFormat.Format32bppPArgb);
-            Color fabric = costume == Costume.Christmas ? Color.FromArgb(174, 39, 62)
-                : costume == Costume.Halloween ? Color.FromArgb(205, 98, 41) : Color.FromArgb(173, 42, 55);
-            Color trim = costume == Costume.Christmas ? Color.FromArgb(248, 207, 180)
-                : costume == Costume.Halloween ? Color.FromArgb(102, 58, 132) : Color.FromArgb(248, 182, 75);
+            Color fabric = costume == Costume.Christmas ? Color.FromArgb(174, 39, 62) : Color.FromArgb(205, 98, 41);
+            Color trim = costume == Costume.Christmas ? Color.FromArgb(248, 207, 180) : Color.FromArgb(102, 58, 132);
             using (var g = Graphics.FromImage(bitmap))
             using (var outline = new Pen(Color.FromArgb(63, 31, 45), 2.6f) { LineJoin = LineJoin.Round })
             using (var main = new SolidBrush(fabric))
@@ -142,11 +144,6 @@ namespace ThreeCats
                 Shape(g, highlight, null, 77, 55, 93, 50, 94, 56, 91, 60, 88, 58, 85, 62, 82, 60, 78, 63);
                 Shape(g, main, outline, 18, 12, 31, 15, 53, 21, 74, 20, 95, 14, 106, 11, 107, 23, 98, 28, 76, 34, 51, 35, 26, 29, 16, 23);
                 Shape(g, highlight, null, 19, 18, 48, 27, 73, 27, 98, 20, 105, 17, 103, 22, 77, 31, 48, 32, 20, 24);
-                if (costume == Costume.SpringFestival)
-                {
-                    Shape(g, highlight, outline, 77, 22, 87, 17, 95, 25, 90, 33, 81, 31);
-                    using (var tassel = new Pen(trim, 2.5f)) g.DrawLine(tassel, 87, 32, 88, 50);
-                }
             }
             return bitmap;
         }

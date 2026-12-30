@@ -33,7 +33,6 @@ namespace ThreeCats
                         if (cat == 0) YiwanBelly.DrawRoll(graphics, original);
                     }
                     int[] source = Read(atlas, null);
-                    if (cat == 0) YiwanChest.Daily(source);
                     for (int i = 0; i < source.Length; i++)
                     {
                         if ((uint)source[i] >> 24 <= 32) source[i] = 0;

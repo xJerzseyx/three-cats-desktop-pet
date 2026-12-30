@@ -22,8 +22,10 @@ internal static class CelebrationTests
             using (var pet = new PetForm(path))
             {
                 var tray = Field<NotifyIcon>(pet, "tray");
-                Check(!HasRemovedOption(tray.ContextMenuStrip.Items), "tray hides the celebration and date preview options");
+                var festival = tray.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "节日换装");
+                Check(festival.DropDownItems.OfType<ToolStripMenuItem>().Count() == 4, "tray exposes automatic mode and three holiday previews");
             }
+            CheckMenuAim();
             CheckDates();
             CheckApplication(path);
             return 0;
@@ -46,7 +48,9 @@ internal static class CelebrationTests
         Expect(new DateTime(2026, 2, 10), "SpringFestival", null);
         Expect(new DateTime(2026, 2, 17), "SpringFestival", null);
         Expect(new DateTime(2026, 2, 23), "SpringFestival", null);
-        Expect(new DateTime(2026, 2, 24), "None", null);
+        Expect(new DateTime(2026, 2, 24), "SpringFestival", null);
+        Expect(new DateTime(2026, 3, 3), "SpringFestival", null);
+        Expect(new DateTime(2026, 3, 4), "None", null);
         Expect(new DateTime(2026, 4, 6), "None", "伊伊酱生日快乐喵");
         Expect(new DateTime(2026, 1, 18), "None", Birthday);
         Expect(new DateTime(2031, 1, 18), "SpringFestival", Birthday);
@@ -68,30 +72,36 @@ internal static class CelebrationTests
                 Check(Costume(pet) == "Christmas", "live date equips all cats");
                 var erwan = (SpriteRenderer)typeof(CatWindow).GetField("renderer", Instance)
                     .GetValue(Field<CatWindow[]>(pet, "cats")[1]);
-                var scarf = Field<ToolStripMenuItem>(pet, "tryScarf");
+                var options = Field<ToolStripMenuItem>(pet, "festivalMenu").DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+                var scarf = options.Single(item => item.Text == "试穿春节围脖");
+                var automatic = options.Single(item => item.Tag == null);
                 scarf.PerformClick();
                 Tick(pet);
-                Check(erwan.WearScarf && Costume(pet) == "Christmas", "preview keeps the Christmas hat");
+                Check(erwan.WearScarf && Costume(pet) == "SpringFestival" && scarf.Checked, "holiday preview temporarily overrides the date");
+                automatic.PerformClick();
+                Check(!erwan.WearScarf && Costume(pet) == "Christmas" && automatic.Checked, "automatic mode restores the current holiday");
+                options.Single(item => item.Text == "试穿万圣节装扮").PerformClick();
+                Check(Costume(pet) == "Halloween" && !erwan.WearScarf, "Halloween preview does not use the knitted scarf");
                 today = new DateTime(2031, 1, 1);
                 Tick(pet);
                 Check(Costume(pet) == "None", "live year rollover removes the old costume");
-                Check(!erwan.WearScarf && !scarf.Checked, "changing days clears the scarf preview");
+                Check(!erwan.WearScarf && automatic.Checked, "changing days clears the preview");
                 today = new DateTime(2027, 2, 5);
                 Tick(pet);
-                Check(Costume(pet) == "SpringFestival" && erwan.WearScarf && !scarf.Available,
+                Check(Costume(pet) == "SpringFestival" && erwan.WearScarf && automatic.Checked,
                     "New Year's Eve selects Erwan's knitted scarf");
                 var costumes = Field<object>(pet, "costumeRenderer");
                 var hats = (Bitmap[])costumes.GetType().GetField("hats", Instance).GetValue(costumes);
                 var scarves = (Bitmap[])costumes.GetType().GetField("scarves", Instance).GetValue(costumes);
                 int spring = (int)Property(Field<object>(pet, "celebration"), "Costume");
-                Check(hats[spring] == null && scarves[spring] != null && hats.Any(hat => hat != null),
+                Check(hats[spring] == null && scarves[spring] == null && hats.Any(hat => hat != null),
                     "Spring Festival keeps scarves without hats, while Christmas still has hats");
                 today = new DateTime(2027, 2, 13);
                 Tick(pet);
-                Check(Costume(pet) == "None" && erwan.WearScarf, "Erwan keeps just the knitted scarf on day eight");
+                Check(Costume(pet) == "SpringFestival" && erwan.WearScarf, "all three keep their scarves on day eight");
                 today = new DateTime(2027, 2, 21);
                 Tick(pet);
-                Check(!erwan.WearScarf && scarf.Available, "day sixteen restores the regular outfit and preview menu");
+                Check(Costume(pet) == "None" && !erwan.WearScarf && automatic.Checked, "day sixteen restores the regular outfit");
                 Check(!Greeting(pet).Visible && Seen(path).Length == 0, "ordinary days do not consume any automatic greeting");
 
                 today = new DateTime(2031, 1, 18);
@@ -155,14 +165,23 @@ internal static class CelebrationTests
         return pet;
     }
 
-    private static bool HasRemovedOption(ToolStripItemCollection items)
+    private static void CheckMenuAim()
     {
-        return items.OfType<ToolStripMenuItem>().Any(item => item.Text == "节日换装与祝福"
-            || item.Text.StartsWith("按日期预览") || HasRemovedOption(item.DropDownItems));
+        var method = typeof(PetForm).Assembly.GetType("ThreeCats.MenuAim")
+            .GetMethod("TowardsSubmenu", BindingFlags.NonPublic | BindingFlags.Static);
+        Func<Point, Point, Point, Rectangle, bool> aim = (origin, previous, current, child) =>
+            (bool)method.Invoke(null, new object[] { origin, previous, current, child });
+        var start = new Point(100, 100);
+        var right = new Rectangle(180, 55, 130, 130);
+        var left = new Rectangle(-110, 55, 130, 130);
+        Check(aim(start, new Point(124, 112), new Point(148, 129), right), "right-opening submenu keeps diagonal pointer travel");
+        Check(aim(start, new Point(76, 112), new Point(52, 129), left), "left-opening submenu keeps diagonal pointer travel");
+        Check(!aim(start, new Point(148, 129), new Point(130, 125), right), "returning toward the menu leaves the safe triangle");
+        Check(!aim(start, new Point(115, 108), new Point(126, 150), right), "vertical travel to a different item leaves the safe triangle");
     }
 
     private static Form Greeting(PetForm pet) { return Field<Form>(pet, "greeting"); }
-    private static string Costume(PetForm pet) { return Property(Field<object>(pet, "celebration"), "Costume").ToString(); }
+    private static string Costume(PetForm pet) { return Property(pet, "ActiveCostume").ToString(); }
     private static T Field<T>(PetForm pet, string name) { return (T)typeof(PetForm).GetField(name, Instance).GetValue(pet); }
     private static object Property(object target, string name) { return target.GetType().GetProperty(name, Instance).GetValue(target, null); }
     private static void Tick(PetForm pet) { typeof(PetForm).GetMethod("TickAnimation", Instance).Invoke(pet, null); }
